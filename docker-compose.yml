@@ -13,6 +13,7 @@ services:
       retries: 20
 
   backend:
+    image: ghcr.io/swarupmore308/awaazsetu-backend:latest
     build: ./backend
     environment:
       DB_URL: jdbc:postgresql://db:5432/awaazsetu
@@ -28,6 +29,7 @@ services:
       - "8080:8080"
 
   frontend:
+    image: ghcr.io/swarupmore308/awaazsetu-frontend:latest
     build: ./frontend
     depends_on:
       - backend
