@@ -1,5 +1,8 @@
 server:
   port: ${PORT:8080}
+  tomcat:
+    max-http-form-post-size: 30MB
+    max-swallow-size: 30MB
 
 spring:
   datasource:
@@ -12,6 +15,9 @@ spring:
     open-in-view: false
 
 awaazsetu:
+  # Optional. Wispr Flow speech-to-text (https://platform.wisprflow.ai). Without it the browser speech engine is used.
+  wispr-api-key: ${WISPR_API_KEY:}
+  wispr-url: ${WISPR_API_URL:https://platform-api.wisprflow.ai/api/v1/dash/api}
   # Optional. Without a key the app uses its built-in rule engine.
   gemini-api-key: ${GEMINI_API_KEY:}
   gemini-model: ${GEMINI_MODEL:gemini-2.0-flash}

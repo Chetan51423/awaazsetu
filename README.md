@@ -10,7 +10,7 @@ docker compose up --build
 ```
 Open **http://localhost:3000** in Chrome (desktop or Android). Allow microphone access.
 
-No `.env` file is needed. Copy `.env.example` to `.env` only if you want to add the optional `GEMINI_API_KEY`.
+No `.env` file is needed. To enable **Wispr Flow**, copy `.env.example` to `.env`, set `WISPR_API_KEY`, then run `docker compose up --build` again.
 
 ## Voice flow
 1. Choose a language. The app greets you by voice.
@@ -38,13 +38,24 @@ React + Vite (nginx :3000) ──/api──► Spring Boot 3 / Java 21 (:8080) �
    Wispr Flow dictation in text box          Optional Gemini fallback (category-only, never invents facts)
 ```
 
+## ⚡ Wispr Flow integration (primary speech engine)
+| Where | How |
+|---|---|
+| `frontend/src/recorder.js` | Captures mic audio, detects when the speaker stops (voice-activity detection with a learned noise floor), resamples to **16 kHz mono PCM WAV**, base64-encodes it |
+| `POST /api/stt` → `WisprClient.java` | Server calls the **Wispr Flow REST API** (`platform-api.wisprflow.ai/api/v1/dash/api`) with `Authorization: Bearer $WISPR_API_KEY`. The key never reaches the browser |
+| Language hint | `language: ["mr","en"]` / `["hi","en"]`, so Marathi-English and Hindi-English code-mixing is transcribed correctly |
+| Context | `dictionary_context` holds PDS words (रेशन, शिधापत्रिका, तहसील, ePoS, Aadhaar, district names), and `content_text` holds the question just asked, which improves accuracy on short answers |
+| Fallback | No key or an API error: the UI switches automatically to browser speech recognition. The text box also accepts dictation from the **Wispr Flow desktop/mobile app** |
+
+The UI shows which engine is active (⚡ Wispr Flow / 🌐 Browser), plus the detected language and response time.
+
 ## Voice stack and fallbacks
-- **Speech-to-text:** browser Web Speech API (free, no key). **Wispr Flow:** citizens or a helper at a CSC centre can dictate into the text box with Wispr Flow in any language. The backend accepts plain text, so any speech-to-text engine (e.g. Sarvam or Bhashini) can be plugged in.
+- **Speech-to-text:** Wispr Flow API when `WISPR_API_KEY` is set. Otherwise the browser Web Speech API (free, no key). The dialog API accepts plain text, so other engines (Sarvam, Bhashini) can be plugged in.
 - **Text-to-speech:** browser speechSynthesis, using a slower speaking rate. For Marathi, a Hindi voice is used if no Marathi voice is installed.
 - **Understanding:** keyword and intent engine for Marathi, Hindi, English and romanised text. Works fully offline from any AI provider. Gemini is used only when a key is set, and only to choose a category.
 
 ## API
-`POST /api/session {lang}` · `POST /api/turn {sessionId, lang, text, confidence}` · `GET /api/complaints/{ref}` · `GET /api/channels` · `GET /api/health`
+`POST /api/session {lang}` · `POST /api/turn {sessionId, lang, text, confidence}` · `POST /api/stt {audio, lang, question}` (Wispr Flow) · `GET /api/complaints/{ref}` · `GET /api/channels` · `GET /api/health`
 
 ## Local dev without Docker
 ```bash

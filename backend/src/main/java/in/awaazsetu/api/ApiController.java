@@ -4,6 +4,8 @@ import in.awaazsetu.dialog.DialogService;
 import in.awaazsetu.dialog.DialogService.Reply;
 import in.awaazsetu.dialog.DialogService.Turn;
 import in.awaazsetu.llm.LlmClient;
+import in.awaazsetu.llm.WisprClient;
+import org.springframework.http.HttpStatus;
 import in.awaazsetu.model.Complaint;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -16,14 +18,40 @@ import java.util.Map;
 public class ApiController {
     private final DialogService dialog;
     private final LlmClient llm;
+    private final WisprClient wispr;
 
-    public ApiController(DialogService dialog, LlmClient llm) { this.dialog = dialog; this.llm = llm; }
+    public ApiController(DialogService dialog, LlmClient llm, WisprClient wispr) {
+        this.dialog = dialog; this.llm = llm; this.wispr = wispr;
+    }
 
     @GetMapping("/health")
     public Map<String, Object> health() {
         return Map.of("status", "UP",
-            "llm", llm.enabled() ? "Gemini enabled" : "LLM key not set – using built-in rule engine",
-            "speech", "Browser speech (no key). Wispr Flow dictation works in the text box.");
+            "wispr", wispr.enabled(),
+            "speech", wispr.enabled() ? "Wispr Flow API (server-side key)" : "Wispr Flow key not set – using browser speech",
+            "llm", llm.enabled() ? "Gemini enabled" : "LLM key not set – using built-in rule engine");
+    }
+
+    public record SttRequest(String audio, String lang, String question) {}
+
+    /** Speech-to-text through Wispr Flow. Browser sends base64 16 kHz mono WAV. */
+    @PostMapping("/stt")
+    public ResponseEntity<Map<String, Object>> stt(@RequestBody SttRequest req) {
+        if (!wispr.enabled())
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", "WISPR_API_KEY not set"));
+        if (req.audio() == null || req.audio().isBlank())
+            return ResponseEntity.badRequest().body(Map.of("error", "no audio"));
+        try {
+            var r = wispr.transcribe(req.audio(), req.lang() == null ? "mr" : req.lang(), req.question());
+            Map<String, Object> out = new java.util.HashMap<>();
+            out.put("text", r.text());
+            out.put("engine", "wispr-flow");
+            out.put("detectedLanguage", r.detectedLanguage());
+            out.put("ms", r.totalTimeMs());
+            return ResponseEntity.ok(out);
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", "Wispr Flow unavailable: " + e.getMessage()));
+        }
     }
 
     @PostMapping("/session")

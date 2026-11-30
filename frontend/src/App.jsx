@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { listen, speak, stopSpeaking, canListen } from './voice.js';
+import { recordUtterance, stopRecording, canRecord } from './recorder.js';
 
 const UI = {
   mr: { tap: 'बोलण्यासाठी दाबा', listening: 'ऐकत आहे…', thinking: 'समजून घेत आहे…', speaking: 'बोलत आहे…',
@@ -45,12 +46,17 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [channels, setChannels] = useState([]);
   const [handsFree, setHandsFree] = useState(true);
+  const [engine, setEngine] = useState('browser'); // 'wispr' when the server has a Wispr Flow key
+  const [level, setLevel] = useState(0);
+  const [sttInfo, setSttInfo] = useState('');
+  const lastBot = useRef('');
+  const engineRef = useRef('browser');
   const logEnd = useRef(null);
   const sid = useRef(saved?.sessionId || null); // avoids stale session id inside async voice loop
   const t = UI[lang || 'mr'];
 
   useEffect(() => {
-    api('/health').then(setHealth).catch(() => setHealth({ llm: 'backend not reachable' }));
+    api('/health').then((h) => { setHealth(h); if (h.wispr && canRecord) { setEngine('wispr'); engineRef.current = 'wispr'; } }).catch(() => setHealth({ llm: 'backend not reachable' }));
     api('/channels').then(setChannels).catch(() => {});
     const on = () => setOnline(true), off = () => setOnline(false);
     window.addEventListener('online', on); window.addEventListener('offline', off);
@@ -67,7 +73,8 @@ export default function App() {
   // Resume the turn that was spoken while offline.
   useEffect(() => { if (online && pending) { const p = pending; setPending(null); send(p.text, p.confidence); } }, [online]);
 
-  const add = (who, text) => setLog((l) => [...l, { who, text }]);
+  const add = (who, text) => { if (who === 'bot') lastBot.current = text; setLog((l) => [...l, { who, text }]); };
+  const switchEngine = (e) => { engineRef.current = e; setEngine(e); };
 
   async function botSay(r, autoListen = true) {
     sid.current = r.sessionId; setSessionId(r.sessionId); setDraft(r.draft || {}); setIssue(r.issue);
@@ -76,7 +83,7 @@ export default function App() {
     setMode('speaking');
     await speak(r.say, lang);
     setMode('idle');
-    if (autoListen && handsFree && r.listen && canListen) startListening();
+    if (autoListen && handsFree && r.listen && (canListen || canRecord)) startListening();
   }
 
   async function choose(l) {
@@ -101,9 +108,32 @@ export default function App() {
     }
   }
 
-  async function startListening() {
-    if (mode === 'listening') { listen.stop?.(); return; }
+  // Primary path: Wispr Flow API (16 kHz WAV -> /api/stt -> Wispr). Fallback: browser speech.
+  async function listenWispr() {
     stopSpeaking(); setInterim(''); setMode('listening');
+    try {
+      const rec = await recordUtterance({ onLevel: setLevel });
+      setLevel(0);
+      if (!rec.heardSpeech) { setMode('idle'); return send('', 0); } // triggers "please repeat"
+      setMode('thinking'); setInterim('⚡ Wispr Flow…');
+      const t0 = performance.now();
+      const r = await api('/stt', { audio: rec.base64, lang, question: lastBot.current });
+      setSttInfo(`Wispr Flow • ${r.detectedLanguage || lang} • ${Math.round(performance.now() - t0)} ms`);
+      setInterim('');
+      await send(r.text, null);
+    } catch (e) {
+      setLevel(0); setInterim(''); setMode('idle');
+      if (e.name === 'NotAllowedError') return add('bot', 'Microphone permission denied.');
+      add('bot', 'Wispr Flow unavailable – switching to browser speech.');
+      switchEngine('browser');
+      if (canListen) startListening();
+    }
+  }
+
+  async function startListening() {
+    if (mode === 'listening') { listen.stop?.(); stopRecording(); return; }
+    if (engineRef.current === 'wispr' && canRecord) return listenWispr();
+    stopSpeaking(); setInterim(''); setMode('listening'); setSttInfo('Browser speech');
     try {
       const { text, confidence } = await listen(lang, setInterim);
       setInterim('');
@@ -142,7 +172,16 @@ export default function App() {
         </select>
       </header>
       {!online && <div className="banner warn">{t.offline}</div>}
-      {health && <div className="banner info">AI: {health.llm}</div>}
+      {health && (
+        <div className="engines">
+          <button className={'chip ' + (engine === 'wispr' ? 'on' : '')} disabled={!health.wispr}
+            title={health.wispr ? '' : 'WISPR_API_KEY not set'} onClick={() => switchEngine('wispr')}>
+            ⚡ Wispr Flow {health.wispr ? '' : '(key not set)'}
+          </button>
+          <button className={'chip ' + (engine === 'browser' ? 'on' : '')} onClick={() => switchEngine('browser')}>🌐 Browser</button>
+          <span className="muted small">AI: {health.llm}</span>
+        </div>
+      )}
 
       <section className="log">
         {log.map((m, i) => <div key={i} className={'bubble ' + m.who}>{m.text}</div>)}
@@ -174,10 +213,12 @@ export default function App() {
       )}
 
       <div className="mic-wrap">
-        <button className={'mic ' + mode} onClick={startListening} disabled={!canListen || mode === 'thinking'} aria-label={t.tap}>
+        <button className={'mic ' + mode} onClick={startListening} disabled={!(canListen || canRecord) || mode === 'thinking'}
+          aria-label={t.tap} style={mode === 'listening' ? { boxShadow: `0 0 0 ${6 + level * 30}px rgba(201,42,42,.35)` } : undefined}>
           {mode === 'listening' ? '⏹' : '🎤'}
         </button>
-        <div className="status">{canListen ? t[mode === 'idle' ? 'tap' : mode] : t.noMic}</div>
+        <div className="status">{(canListen || canRecord) ? t[mode === 'idle' ? 'tap' : mode] : t.noMic}</div>
+        {sttInfo && <div className="muted small">{sttInfo}</div>}
       </div>
 
       <form className="typed" onSubmit={submitTyped}>
