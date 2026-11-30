@@ -41,6 +41,14 @@ public class IntentEngine {
     }
 
     public Issue detectIssue(String raw) {
+        Issue i = detectIssueRules(raw);
+        if (i != null) return i;
+        String l = llm.classify(raw, Arrays.stream(Issue.values()).map(Enum::name).toList());
+        return l == null ? null : Issue.valueOf(l);
+    }
+
+    /** Rules only (no network) – used to rank multiple ASR alternatives cheaply. */
+    public Issue detectIssueRules(String raw) {
         String t = norm(raw);
         Issue best = null; int bestScore = 0;
         // Order = priority on ties (most specific first)
@@ -49,9 +57,7 @@ public class IntentEngine {
             for (String k : i.keywords) if (t.contains(k)) s++;
             if (s > bestScore) { bestScore = s; best = i; }
         }
-        if (best != null) return best;
-        String l = llm.classify(raw, Arrays.stream(Issue.values()).map(Enum::name).toList());
-        return l == null ? null : Issue.valueOf(l);
+        return best;
     }
 
     public Decision decision(String raw) {

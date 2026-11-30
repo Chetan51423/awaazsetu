@@ -95,12 +95,12 @@ export default function App() {
     } catch { add('bot', 'Server not reachable. Please retry.'); }
   }
 
-  async function send(text, confidence = null) {
+  async function send(text, confidence = null, alternatives = []) {
     if (text) add('me', text);
     if (!navigator.onLine) { setPending({ text, confidence }); add('bot', t.offline); return; }
     setMode('thinking');
     try {
-      const r = await api('/turn', { sessionId: sid.current, lang, text, confidence });
+      const r = await api('/turn', { sessionId: sid.current, lang, text, confidence, alternatives });
       await botSay(r);
     } catch {
       setMode('idle'); setPending({ text, confidence });
@@ -117,7 +117,7 @@ export default function App() {
       if (!rec.heardSpeech) { setMode('idle'); return send('', 0); } // triggers "please repeat"
       setMode('thinking'); setInterim('⚡ Wispr Flow…');
       const t0 = performance.now();
-      const r = await api('/stt', { audio: rec.base64, lang, question: lastBot.current });
+      const r = await api('/stt', { audio: rec.base64, lang, question: lastBot.current, sessionId: sid.current });
       setSttInfo(`Wispr Flow • ${r.detectedLanguage || lang} • ${Math.round(performance.now() - t0)} ms`);
       setInterim('');
       await send(r.text, null);
@@ -135,9 +135,9 @@ export default function App() {
     if (engineRef.current === 'wispr' && canRecord) return listenWispr();
     stopSpeaking(); setInterim(''); setMode('listening'); setSttInfo('Browser speech');
     try {
-      const { text, confidence } = await listen(lang, setInterim);
+      const { text, confidence, alternatives } = await listen(lang, setInterim);
       setInterim('');
-      await send(text, confidence);
+      await send(text, confidence, alternatives);
     } catch (e) {
       setMode('idle'); setInterim('');
       if (e.message === 'not-allowed') add('bot', 'Microphone permission denied.');

@@ -12,19 +12,22 @@ export function listen(lang, onInterim) {
     const rec = new SR();
     rec.lang = LOCALES[lang] || 'mr-IN';
     rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    let finalText = '', confidence = 0;
+    rec.maxAlternatives = 5; // n-best list: backend picks the hypothesis that fits the question
+    let finalText = '', confidence = 0, alternatives = [];
     rec.onresult = (e) => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
-        if (r.isFinal) { finalText += r[0].transcript; confidence = r[0].confidence; }
+        if (r.isFinal) {
+          finalText += r[0].transcript; confidence = r[0].confidence;
+          alternatives = Array.from(r).slice(1).map((x) => x.transcript);
+        }
         else interim += r[0].transcript;
       }
       onInterim?.(finalText + interim);
     };
-    rec.onerror = (e) => (e.error === 'no-speech' ? resolve({ text: '', confidence: 0 }) : reject(new Error(e.error)));
-    rec.onend = () => resolve({ text: finalText.trim(), confidence });
+    rec.onerror = (e) => (e.error === 'no-speech' ? resolve({ text: '', confidence: 0, alternatives: [] }) : reject(new Error(e.error)));
+    rec.onend = () => resolve({ text: finalText.trim(), confidence, alternatives });
     rec.start();
     listen.stop = () => rec.stop();
   });

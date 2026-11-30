@@ -32,7 +32,7 @@ public class ApiController {
             "llm", llm.enabled() ? "Gemini enabled" : "LLM key not set – using built-in rule engine");
     }
 
-    public record SttRequest(String audio, String lang, String question) {}
+    public record SttRequest(String audio, String lang, String question, String sessionId) {}
 
     /** Speech-to-text through Wispr Flow. Browser sends base64 16 kHz mono WAV. */
     @PostMapping("/stt")
@@ -42,7 +42,7 @@ public class ApiController {
         if (req.audio() == null || req.audio().isBlank())
             return ResponseEntity.badRequest().body(Map.of("error", "no audio"));
         try {
-            var r = wispr.transcribe(req.audio(), req.lang() == null ? "mr" : req.lang(), req.question());
+            var r = wispr.transcribe(req.audio(), req.lang() == null ? "mr" : req.lang(), req.question(), dialog.currentField(req.sessionId()));
             Map<String, Object> out = new java.util.HashMap<>();
             out.put("text", r.text());
             out.put("engine", "wispr-flow");

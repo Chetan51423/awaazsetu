@@ -45,13 +45,15 @@ public class WisprClient {
     public record Result(String text, String detectedLanguage, Integer totalTimeMs) {}
 
     @SuppressWarnings("unchecked")
-    public Result transcribe(String base64Wav, String lang, String lastQuestion) {
+    public Result transcribe(String base64Wav, String lang, String lastQuestion, String field) {
         if (!enabled()) throw new IllegalStateException("WISPR_API_KEY not set");
         List<String> languages = "en".equals(lang) ? List.of("en", "hi") : List.of(lang, "en"); // allow code-mixing
 
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("app", Map.of("name", "AwaazSetu", "type", "other"));
-        context.put("dictionary_context", DICTIONARY);
+        List<String> dict = new ArrayList<>(DICTIONARY);
+        if ("DISTRICT".equals(field) || "VILLAGE".equals(field)) dict.addAll(in.awaazsetu.dialog.District.vocabulary());
+        context.put("dictionary_context", dict);
         if (lastQuestion != null && !lastQuestion.isBlank()) context.put("content_text", lastQuestion);
 
         Map<String, Object> body = Map.of("audio", base64Wav, "language", languages, "context", context);

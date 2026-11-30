@@ -17,6 +17,9 @@ export async function recordUtterance({ onLevel, silenceMs = 1500, maxMs = 15000
   });
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   const src = ctx.createMediaStreamSource(stream);
+  // High-pass filter removes fan / traffic / handling rumble below speech range.
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass'; hp.frequency.value = 90;
   const proc = ctx.createScriptProcessor(4096, 1, 1);
   const chunks = [];
   const started = performance.now();
@@ -39,21 +42,42 @@ export async function recordUtterance({ onLevel, silenceMs = 1500, maxMs = 15000
         || (!heardSpeech && now > noSpeechMs);
       if (done) finish();
     };
-    src.connect(proc);
+    src.connect(hp); hp.connect(proc);
     proc.connect(ctx.destination);
 
     function finish() {
       proc.onaudioprocess = null;
-      proc.disconnect(); src.disconnect();
+      proc.disconnect(); hp.disconnect(); src.disconnect();
       stream.getTracks().forEach((t) => t.stop());
       const rate = ctx.sampleRate;
       ctx.close();
       try {
-        const pcm = downsample(merge(chunks), rate, TARGET_RATE);
+        const pcm = normalize(trimSilence(downsample(merge(chunks), rate, TARGET_RATE), TARGET_RATE, noiseFloor));
         resolve({ base64: toBase64(encodeWav(pcm, TARGET_RATE)), seconds: pcm.length / TARGET_RATE, heardSpeech });
       } catch (err) { reject(err); }
     }
   });
+}
+
+/** Cut leading/trailing silence (keeps 250 ms padding) so the ASR sees mostly speech. */
+function trimSilence(buf, rate, floor) {
+  const win = Math.floor(rate * 0.02), thr = Math.max(0.015, floor * 1.8), pad = Math.floor(rate * 0.25);
+  const loud = (i) => { let s = 0; for (let j = i; j < i + win && j < buf.length; j++) s += buf[j] * buf[j]; return Math.sqrt(s / win) > thr; };
+  let start = 0, end = buf.length;
+  while (start < buf.length && !loud(start)) start += win;
+  while (end > start && !loud(Math.max(0, end - win))) end -= win;
+  if (start >= end) return buf;
+  return buf.subarray(Math.max(0, start - pad), Math.min(buf.length, end + pad));
+}
+
+/** Peak-normalise quiet / far-from-mic speakers (elderly users, phone on a table). */
+function normalize(buf) {
+  let peak = 0;
+  for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+  if (peak < 0.01 || peak > 0.9) return buf;
+  const g = Math.min(8, 0.9 / peak), out = new Float32Array(buf.length);
+  for (let i = 0; i < buf.length; i++) out[i] = buf[i] * g;
+  return out;
 }
 
 function merge(chunks) {

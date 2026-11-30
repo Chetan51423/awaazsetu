@@ -26,7 +26,37 @@ public class DialogService {
         this.nlu = nlu; this.repo = repo; this.minConfidence = minConfidence;
     }
 
-    public record Turn(String sessionId, String lang, String text, Double confidence) {}
+    /** alternatives = extra ASR hypotheses (browser n-best list); we pick the one that makes sense for the current question. */
+    public record Turn(String sessionId, String lang, String text, Double confidence, List<String> alternatives) {}
+
+    private record Pick(String text, boolean understood) {}
+
+    /** Accuracy boost: choose the first hypothesis that parses for the question being asked. */
+    private Pick pick(Session s, List<String> cands) {
+        for (String c : cands) if (nlu.command(c) != IntentEngine.Command.NONE) return new Pick(c, true);
+        for (String c : cands) {
+            boolean ok = switch (s.stage) {
+                case ISSUE, DONE -> nlu.detectIssueRules(c) != null;
+                case REVIEW -> nlu.decision(c) != IntentEngine.Decision.NONE;
+                case CHOOSE_FIELD -> nlu.fieldFromSpeech(c) != null;
+                case TRACK -> nlu.refNumber(c) != null;
+                case FIELD -> switch (s.current) {
+                    case CARD -> nlu.digits(c).length() >= 4;
+                    case DISTRICT -> District.match(c, s.lang) != null;
+                    case DURATION -> !nlu.digits(c).isEmpty();
+                    default -> false;
+                };
+            };
+            if (ok) return new Pick(c, true);
+        }
+        return new Pick(cands.isEmpty() ? "" : cands.get(0), false);
+    }
+
+    /** Current question's field – the frontend forwards it to Wispr Flow as context. */
+    public String currentField(String sessionId) {
+        Session s = sessionId == null ? null : sessions.get(sessionId);
+        return s == null || s.stage != Stage.FIELD || s.current == null ? null : s.current.name();
+    }
 
     public record Reply(String sessionId, String stage, String say, String field,
                         Map<String, String> draft, String issue, Complaint complaint, boolean listen) {}
@@ -44,10 +74,18 @@ public class DialogService {
         Session s = sessions.computeIfAbsent(Optional.ofNullable(t.sessionId()).orElse(UUID.randomUUID().toString()), Session::new);
         s.lastSeen = Instant.now();
         if (t.lang() != null) s.lang = safeLang(t.lang());
-        String L = s.lang, text = t.text() == null ? "" : t.text().trim();
+        String L = s.lang;
+        List<String> cands = new ArrayList<>();
+        if (t.text() != null && !t.text().isBlank()) cands.add(t.text().trim());
+        if (t.alternatives() != null)
+            t.alternatives().stream().filter(a -> a != null && !a.isBlank()).map(String::trim)
+                .filter(a -> !cands.contains(a)).forEach(cands::add);
+        Pick p = pick(s, cands);
+        String text = p.text();
 
-        // Recovery: silence or low recognition confidence -> ask to repeat, never guess.
-        if (text.isEmpty() || (t.confidence() != null && t.confidence() > 0 && t.confidence() < minConfidence)) {
+        // Recovery: silence, or low confidence on something we could not validate -> ask to repeat, never guess.
+        boolean lowConf = t.confidence() != null && t.confidence() > 0 && t.confidence() < minConfidence;
+        if (text.isEmpty() || (lowConf && !p.understood())) {
             return reply(s, Msg.get("low_conf", L) + " " + currentQuestion(s), null);
         }
 
@@ -87,6 +125,9 @@ public class DialogService {
             String d = nlu.digits(text);
             if (d.length() < 4) return reply(s, Msg.get("card_invalid", s.lang), null);
             value = d.substring(d.length() - 4);
+        } else if (f == Field.DISTRICT) {
+            String d = District.match(text, s.lang);
+            value = d != null ? d : text; // outside Maharashtra: keep what was said
         } else if (f == Field.DURATION) {
             value = nlu.duration(text, s.lang);
         } else if (f == Field.SHOP && nlu.isUnknown(text)) {
